@@ -16,9 +16,6 @@ For multi-speaker separation, a source-separation model
 import numpy as np
 from scipy.signal import butter, sosfilt
 import librosa
-
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
 from pipeline.preprocessor import compute_stft, compute_istft
 

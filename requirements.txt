@@ -4,5 +4,6 @@ librosa>=0.10.0
 soundfile>=0.12.1
 sounddevice>=0.4.6
 noisereduce>=3.0.0
-webrtcvad>=2.0.10
+webrtcvad-wheels>=2.0.14
 matplotlib>=3.7.0
+faster-whisper

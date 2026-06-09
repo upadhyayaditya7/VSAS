@@ -1,0 +1,22 @@
+# Block all recorded or generated audio outputs and transcripts
+output/*.wav
+output/*.txt
+*.wav
+*.mp3
+*.txt
+
+# Block generated plotting visualizations
+output/*.png
+*.png
+
+# Block Python system caches recursively across all folders
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.ipynb_checkpoints/
+
+# Block local IDE profiles and environment parameters
+.vscode/
+.idea/
+.env

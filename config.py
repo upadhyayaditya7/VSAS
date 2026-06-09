@@ -35,8 +35,8 @@ HIGHPASS_CUTOFF_HZ = 80      # Hz
 APPLY_NORMALIZATION = True   # Normalize output loudness
 
 # Microphone input
-MIC_DEVICE_INDEX = None      # None = system default
-MIC_BUFFER_DURATION_MS = 30  # Processing chunk size
+MIC_DEVICE_INDEX = 1      # None = system default
+MIC_BUFFER_DURATION_MS = 40  # Processing chunk size
 
 # Output
 OUTPUT_DIR = "output"

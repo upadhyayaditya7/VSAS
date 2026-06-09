@@ -1,16 +1,6 @@
 """
 main.py
 Voice & Speech Analysis System — Noise Filtering Entry Point
-
-Usage:
-  # Process an audio file:
-  python main.py --mode file --input path/to/audio.wav
-
-  # Real-time microphone filtering (press Ctrl+C to stop):
-  python main.py --mode mic
-
-  # List available microphone devices:
-  python main.py --devices
 """
 
 import argparse
@@ -19,58 +9,50 @@ import os
 import numpy as np
 from pathlib import Path
 
-# ── Pipeline imports ─────────────────────────────────────────────────────────
+# Add project root to sys.path once at the absolute entry point to clean up module paths
+sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+
+import config
 from pipeline.audio_input   import load_audio_file, MicrophoneStream, list_audio_devices
 from pipeline.preprocessor  import Preprocessor
-from pipeline.vad            import VoiceActivityDetector
-from pipeline.noise_filter   import NoiseFilter
-from pipeline.isolator       import SpeakerIsolator
-from pipeline.postprocessor  import Postprocessor
-from pipeline.stt            import SpeechToText
-from utils.visualizer        import (
+from pipeline.vad           import VoiceActivityDetector
+from pipeline.noise_filter  import NoiseFilter
+from pipeline.isolator      import SpeakerIsolator
+from pipeline.postprocessor import Postprocessor
+from pipeline.stt           import SpeechToText
+from utils.visualizer       import (
     plot_waveform_comparison,
     plot_spectrogram_comparison,
     plot_vad_segments,
 )
-import config
 
-
-# ─────────────────────────────────────────────
-#  File mode — process a recorded audio file
-# ─────────────────────────────────────────────
 
 def run_file_mode(input_path: str):
     print("\n" + "═" * 58)
-    print("  VOICE & SPEECH ANALYSIS — File Mode")
+    print("   VOICE & SPEECH ANALYSIS — File Mode")
     print("═" * 58)
 
     output_filename = Path(input_path).stem + "_cleaned.wav"
 
-    # 1. Load audio
     audio, sr = load_audio_file(input_path)
     original = audio.copy()
 
-    # 2. Pre-process
     preprocessor = Preprocessor()
     pre = preprocessor.process(audio)
     audio = pre["audio_clean"]
 
-    # 3. Voice Activity Detection
     vad = VoiceActivityDetector()
     speech_audio, segments = vad.extract_speech_audio(audio)
 
     if config.SHOW_PLOTS or config.SAVE_PLOTS:
         plot_vad_segments(audio, segments)
 
-    # 4. Noise filtering
     noise_filter = NoiseFilter()
     filtered = noise_filter.filter(audio, speech_segments=segments)
 
-    # 5. Speaker isolation
     isolator = SpeakerIsolator()
     isolated = isolator.isolate(filtered)
 
-    # 6. Post-processing, SNR check, save
     postprocessor = Postprocessor()
     result = postprocessor.process(
         original=original,
@@ -78,7 +60,6 @@ def run_file_mode(input_path: str):
         output_filename=output_filename,
     )
 
-    # 7. Speech to Text
     stt = SpeechToText(model_size="base")
     transcript = stt.transcribe(result["output_path"], language="en")
     stt.save_transcript(
@@ -86,66 +67,82 @@ def run_file_mode(input_path: str):
         filename=Path(input_path).stem + "_transcript.txt"
     )
 
-    # 8. Visualize
     if config.SHOW_PLOTS or config.SAVE_PLOTS:
         plot_waveform_comparison(original, result["audio"])
         plot_spectrogram_comparison(original, result["audio"])
 
     print("\n" + "─" * 58)
-    print(f"  ✓ Done.  SNR: {result['snr_db']:.1f} dB")
-    print(f"  Output : {result['output_path']}")
+    print(f"   ✓ Done.  SNR: {result['snr_db']:.1f} dB")
+    print(f"   Output : {result['output_path']}")
     print("─" * 58 + "\n")
     return result
 
 
-# ─────────────────────────────────────────────
-#  Mic mode — real-time processing
-# ─────────────────────────────────────────────
-
 def run_mic_mode():
     print("\n" + "═" * 58)
-    print("  VOICE & SPEECH ANALYSIS — Real-time Mic Mode")
-    print("  Press Ctrl+C to stop recording.")
+    print("   VOICE & SPEECH ANALYSIS — Real-time Mic Mode")
+    print("   Listening... Press Ctrl+C to stop recording.")
     print("═" * 58)
 
+    # We keep the objects ready
     noise_filter = NoiseFilter(stationary=True)
     isolator     = SpeakerIsolator()
     postprocessor = Postprocessor()
 
-    all_chunks: list[np.ndarray] = []
+    # We capture the RAW microphone arrays directly to preserve continuity
+    raw_chunks: list[np.ndarray] = []
     chunk_count = 0
 
-    with MicrophoneStream() as mic:
-        for chunk in mic.stream():
-            chunk_count += 1
+    try:
+        with MicrophoneStream() as mic:
+            for chunk in mic.stream():
+                chunk_count += 1
+                
+                if chunk is None or len(chunk) == 0:
+                    continue
 
-            # Filter noise per chunk
-            filtered = noise_filter.filter_chunk(chunk)
+                # Store raw chunks to avoid window edge phase distortion
+                raw_chunks.append(chunk)
 
-            # Isolate speaker (band-pass only for low latency)
-            isolated = isolator.isolate_chunk(filtered)
+                # Show real-time activity indicators using the raw audio energy
+                rms = float(np.sqrt(np.mean(chunk ** 2)))
+                if chunk_count % 15 == 0:
+                    activity_bar = "█" * min(int(rms * 200), 20)
+                    print(f"  [Live Mic] Recording Chunk #{chunk_count:<5} | Volume Energy (RMS): {rms:.5f} {activity_bar}")
+                    
+    except KeyboardInterrupt:
+        print("\n\n[Mic] Interrupted by user. Closing capture thread stream...")
 
-            all_chunks.append(isolated)
+    print("[Mic] Stream closed. Running full-sequence DSP filtering...")
+    if raw_chunks:
+        # 1. Combine everything into a single continuous wave array
+        full_raw_audio = np.concatenate(raw_chunks)
+        
+        # 2. Extract speech segments using VAD so silent gaps don't distort metrics
+        print("   [DSP] Running Voice Activity Detection...")
+        vad = VoiceActivityDetector()
+        speech_audio, segments = vad.extract_speech_audio(full_raw_audio)
+        
+        # 3. Run the filters over the entire sequence at once
+        print("   [DSP] Filtering background stationary noise...")
+        filtered = noise_filter.filter(full_raw_audio, speech_segments=segments)
+        
+        print("   [DSP] Isolating speaker voice frequencies...")
+        isolated = isolator.isolate(filtered)
+        
+        # 4. Clip bounds protection
+        cleaned_audio = np.clip(isolated, -1.0, 1.0)
 
-            # Log every ~1 second
-            if chunk_count % (1000 // config.MIC_BUFFER_DURATION_MS) == 0:
-                rms = float(np.sqrt(np.mean(isolated ** 2)))
-                print(f"  [Mic] Chunk {chunk_count:>5} | RMS: {rms:.4f}", end="\r")
-
-    # Concatenate all processed chunks and save
-    if all_chunks:
-        full_audio = np.concatenate(all_chunks)
+        # 5. Process and export
         result = postprocessor.process(
-            original=full_audio,
-            cleaned=full_audio,
+            original=full_raw_audio,
+            cleaned=cleaned_audio,
             output_filename="mic_recording_cleaned.wav",
         )
-        print(f"\n\n  ✓ Saved: {result['output_path']}\n")
+        print(f"\n   ✓ Saved Processed Recording: {result['output_path']}\n")
+    else:
+        print("\n  [Error] No valid audio buffers were recorded.")
 
-
-# ─────────────────────────────────────────────
-#  CLI
-# ─────────────────────────────────────────────
 
 def main():
     parser = argparse.ArgumentParser(

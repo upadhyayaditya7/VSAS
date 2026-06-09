@@ -5,9 +5,6 @@ Core noise suppression stage.
 
 import numpy as np
 import noisereduce as nr
-
-import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import config
 
 
@@ -71,9 +68,23 @@ class NoiseFilter:
         return cleaned.astype(np.float32)
 
     def filter_chunk(self, chunk: np.ndarray) -> np.ndarray:
-        return nr.reduce_noise(
-            y=chunk,
+        original_length = len(chunk)
+        # Increase target padding size to 2048 to safely buffer 40ms windows
+        target_length = 2048
+
+        if original_length < target_length:
+            padded_chunk = np.pad(chunk, (0, target_length - original_length), 'constant')
+        else:
+            padded_chunk = chunk
+
+        cleaned_padded = nr.reduce_noise(
+            y=padded_chunk,
             sr=self.sample_rate,
             stationary=True,
             prop_decrease=self.prop_decrease,
-        ).astype(np.float32)
+            n_std_thresh_stationary=self.n_std_thresh,
+            freq_mask_smooth_hz=self.freq_mask_smooth_hz,
+            use_torch=False,
+        )
+
+        return cleaned_padded[:original_length].astype(np.float32)
