@@ -93,27 +93,19 @@ def run_file_mode(input_path: str):
 
 def run_mic_mode():
     print("\n" + "═" * 58)
-    print("   VOICE & SPEECH ANALYSIS — True Real-Time Block Mode")
-    print("   Processing live streams... Press Ctrl+C to safely exit.")
+    print("   VOICE & SPEECH ANALYSIS — True Real-Time Record Mode")
+    print("   Recording live stream cleanly... Press Ctrl+C to save and clean.")
     print("═" * 58)
 
-    # Save reference to actual terminal stdout channel
-    real_stdout = sys.stdout
-    blackhole = DummyWriter()
-
-    # Initialize processing modules
-    noise_filter = NoiseFilter(stationary=True)
-    isolator     = SpeakerIsolator()
-    postprocessor = Postprocessor()
+    # Initialize processing modules for post-processing
+    preprocessor  = Preprocessor()
     vad           = VoiceActivityDetector()
+    noise_filter  = NoiseFilter(stationary=True)
+    isolator      = SpeakerIsolator()
+    postprocessor = Postprocessor()
 
-    # Context Array Ring Buffer (last 500ms of context)
-    context_samples = int(config.SAMPLE_RATE * 0.5)
-    audio_history = np.zeros(context_samples, dtype=np.float32)
-
-    # Storage mirrors to capture and save the session data when completed
+    # Storage mirrors to capture raw session data safely without processing lag
     session_raw_buffers = []
-    session_cleaned_buffers = []
     chunk_count = 0
 
     try:
@@ -123,63 +115,47 @@ def run_mic_mode():
                     continue
 
                 chunk_count += 1
+                # Capture the raw audio pure and untouched to prevent thread lagging
                 session_raw_buffers.append(chunk.copy())
 
-                # 1. Update our history window slice via an array shift
-                audio_history = np.roll(audio_history, -len(chunk))
-                audio_history[-len(chunk):] = chunk
-
-                # ══════════════════════════════════════════════════════════
-                # SILENCE INNER PLUGINS: Route standard prints to blackhole
-                # ══════════════════════════════════════════════════════════
-                sys.stdout = blackhole
-
-                try:
-                    # 2. Extract local vocal parameters
-                    _, segments = vad.extract_speech_audio(audio_history)
-
-                    # 3. Safe conditional verification context pass
-                    if segments and len(segments) > 0:
-                        filtered_context = noise_filter.filter(audio_history, speech_segments=segments)
-                    else:
-                        default_segment = (0, len(audio_history) / config.SAMPLE_RATE)
-                        filtered_context = noise_filter.filter(audio_history, speech_segments=[default_segment])
-
-                    # 4. Extract the processed newest chunk and run secondary isolation masks
-                    clean_chunk = filtered_context[-len(chunk):]
-                    isolated_chunk = isolator.isolate(clean_chunk)
-                    
-                    # 5. Clip protection
-                    isolated_chunk = np.clip(isolated_chunk, -1.0, 1.0)
-                    session_cleaned_buffers.append(isolated_chunk)
-                    
-                    rms = float(np.sqrt(np.mean(isolated_chunk ** 2)))
-                finally:
-                    # ══════════════════════════════════════════════════════════
-                    # RESTORE TERMINAL WRITER: Bring back display output channel
-                    # ══════════════════════════════════════════════════════════
-                    sys.stdout = real_stdout
-
-                # Display elegant high-frequency visual feedback on a single line
-                if chunk_count % 2 == 0:
+                # Display simple, zero-latency high-frequency volume feedback
+                if chunk_count % 4 == 0:
+                    rms = float(np.sqrt(np.mean(chunk ** 2)))
                     activity_bar = "█" * min(int(rms * 250), 25)
-                    print(f"\r\033[K  [Live DSP] Block #{chunk_count:<4} | Cleaned RMS: {rms:.5f} {activity_bar:<25}", end="", flush=True)
+                    print(f"\r\033[K   [Recording] Block #{chunk_count:<4} | Input RMS: {rms:.5f} {activity_bar:<25}", end="", flush=True)
 
     except KeyboardInterrupt:
-        # Emergency safety restore if loop breaks abruptly during execution
-        sys.stdout = real_stdout
         print("\n\n[Mic] Interrupted by user. Terminating hardware capture lines...")
 
-    print("[Mic] Stream closed. Exporting clean session arrays...")
+    print("[Mic] Stream closed. Running high-fidelity studio filters...")
+    
     if session_raw_buffers:
+        # Combine all pure recorded audio chunks
         full_raw_audio = np.concatenate(session_raw_buffers)
-        full_cleaned_audio = np.concatenate(session_cleaned_buffers)
+        
+        print("   [1/4] Running Preprocessor...")
+        pre = preprocessor.process(full_raw_audio)
+        processed_audio = pre["audio_clean"]
 
-        # FIX: Align array lengths perfectly to prevent shape broadcasting errors
+        print("   [2/4] Extracting Voice Activity boundaries...")
+        _, segments = vad.extract_speech_audio(processed_audio)
+
+        print("   [3/4] Applying global phase-aligned Noise Filtering...")
+        if segments and len(segments) > 0:
+            filtered = noise_filter.filter(processed_audio, speech_segments=segments)
+        else:
+            default_segment = (0, len(processed_audio) / config.SAMPLE_RATE)
+            filtered = noise_filter.filter(processed_audio, speech_segments=[default_segment])
+
+        print("   [4/4] Executing Neural Speaker Isolation...")
+        full_cleaned_audio = isolator.isolate(filtered)
+
+        # Align array lengths perfectly to prevent shape broadcasting errors
         min_len = min(len(full_raw_audio), len(full_cleaned_audio))
         full_raw_audio = full_raw_audio[:min_len]
         full_cleaned_audio = full_cleaned_audio[:min_len]
 
+        print("[Post] Computing signal metrics and finalizing file...")
         result = postprocessor.process(
             original=full_raw_audio,
             cleaned=full_cleaned_audio,
@@ -188,7 +164,7 @@ def run_mic_mode():
         print(f"\n   ✓ Session Finalized. SNR: {result['snr_db']:.1f} dB")
         print(f"   Output path: {result['output_path']}\n")
     else:
-        print("\n  [Error] No valid audio blocks were passed through the active stream pipeline.")
+        print("\n  [Error] No valid audio blocks were captured from the hardware stream.")
 
 
 def main():
