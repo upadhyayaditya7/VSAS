@@ -13,14 +13,22 @@ import scipy.signal as signal
 import config
 
 
-def load_audio_file(file_path: str):
-    """Loads a file from disk and downmixes to mono using a phase-safe channel-0 fallback."""
+def load_audio_file(file_path: str, target_sr: int = None):
+    """Loads a file from disk, downmixes to mono, and resamples to target_sr if provided."""
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"Audio file not found: {file_path}")
         
     data, sr = sf.read(file_path, dtype='float32')
     if len(data.shape) > 1:
         data = data[:, 0]  # Phase-safe mono extraction
+        
+    # High-fidelity polyphase resampling if a target sample rate is specified
+    if target_sr is not None and sr != target_sr:
+        gcd = np.gcd(target_sr, sr)
+        up = target_sr // gcd
+        down = sr // gcd
+        data = signal.resample_poly(data, up, down)
+        sr = target_sr
         
     print(f"[Input] Loading file: {file_path}")
     print(f"[Input] Duration: {len(data)/sr:.2f}s | Sample rate: {sr} Hz")

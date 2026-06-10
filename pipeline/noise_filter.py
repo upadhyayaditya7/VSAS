@@ -72,6 +72,7 @@ class NoiseFilter:
                         )
 
         # 2. Execute reduction with a locked or fallback profile
+        # Note: We omit n_fft to let the internal engine run its native radix-2 loop safely
         cleaned = nr.reduce_noise(
             y=audio,
             sr=self.sample_rate,

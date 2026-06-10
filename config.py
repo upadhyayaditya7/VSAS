@@ -1,4 +1,3 @@
-#config.py
 # ─────────────────────────────────────────────
 #  Voice & Speech Analysis System — Configuration
 # ─────────────────────────────────────────────
@@ -15,13 +14,13 @@ HOP_LENGTH = FRAME_SIZE // 2
 N_FFT = 512                  # FFT window size
 
 # Voice Activity Detection
-VAD_AGGRESSIVENESS = 2       # 0 (least aggressive) → 3 (most aggressive)
-VAD_PADDING_DURATION_MS = 300  # ms of padding around speech segments
+VAD_AGGRESSIVENESS = 3        # CRITICAL FIX: Bumped to max (3) to aggressively filter out loud street hum
+VAD_PADDING_DURATION_MS = 100 # CRITICAL FIX: Dropped from 300 to 100 to stop segments from stitching together
 
 # Noise Filtering
 NOISE_REDUCE_STATIONARY = True   # True = stationary noise, False = non-stationary
-NOISE_PROP_DECREASE = 0.85       # How aggressively to reduce noise (0.0–1.0)
-NOISE_N_STD_THRESH = 1.5         # Threshold multiplier for noise floor
+NOISE_PROP_DECREASE = 0.50      # OPTIMIZATION: Lowered from 0.85 to 0.60 to prevent vocal distortion on harsh files
+NOISE_N_STD_THRESH = 1       # Threshold multiplier for noise floor
 NOISE_FREQ_MASK_SMOOTH_HZ = 500  # Frequency smoothing for the mask
 
 # Speaker Isolation
