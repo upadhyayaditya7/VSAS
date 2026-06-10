@@ -1,6 +1,6 @@
 """
 main.py
-Voice & Speech Analysis System — Noise Filtering Entry Point
+Voice & Speech Analysis System — True Real-Time Block Processing Entry Point
 """
 
 import argparse
@@ -27,6 +27,12 @@ from utils.visualizer       import (
 )
 
 
+class DummyWriter:
+    """Safely swallows write calls to prevent background terminal spam."""
+    def write(self, x): pass
+    def flush(self): pass
+
+
 def run_file_mode(input_path: str):
     print("\n" + "═" * 58)
     print("   VOICE & SPEECH ANALYSIS — File Mode")
@@ -48,7 +54,14 @@ def run_file_mode(input_path: str):
         plot_vad_segments(audio, segments)
 
     noise_filter = NoiseFilter()
-    filtered = noise_filter.filter(audio, speech_segments=segments)
+    
+    # Safety Fallback for File Mode
+    if segments and len(segments) > 0:
+        filtered = noise_filter.filter(audio, speech_segments=segments)
+    else:
+        print("   [Warning] No clear voice boundaries found by VAD. Applying global filter fallback...")
+        default_segment = (0, len(audio) / config.SAMPLE_RATE)
+        filtered = noise_filter.filter(audio, speech_segments=[default_segment])
 
     isolator = SpeakerIsolator()
     isolated = isolator.isolate(filtered)
@@ -80,68 +93,102 @@ def run_file_mode(input_path: str):
 
 def run_mic_mode():
     print("\n" + "═" * 58)
-    print("   VOICE & SPEECH ANALYSIS — Real-time Mic Mode")
-    print("   Listening... Press Ctrl+C to stop recording.")
+    print("   VOICE & SPEECH ANALYSIS — True Real-Time Block Mode")
+    print("   Processing live streams... Press Ctrl+C to safely exit.")
     print("═" * 58)
 
-    # We keep the objects ready
+    # Save reference to actual terminal stdout channel
+    real_stdout = sys.stdout
+    blackhole = DummyWriter()
+
+    # Initialize processing modules
     noise_filter = NoiseFilter(stationary=True)
     isolator     = SpeakerIsolator()
     postprocessor = Postprocessor()
+    vad           = VoiceActivityDetector()
 
-    # We capture the RAW microphone arrays directly to preserve continuity
-    raw_chunks: list[np.ndarray] = []
+    # Context Array Ring Buffer (last 500ms of context)
+    context_samples = int(config.SAMPLE_RATE * 0.5)
+    audio_history = np.zeros(context_samples, dtype=np.float32)
+
+    # Storage mirrors to capture and save the session data when completed
+    session_raw_buffers = []
+    session_cleaned_buffers = []
     chunk_count = 0
 
     try:
         with MicrophoneStream() as mic:
             for chunk in mic.stream():
-                chunk_count += 1
-                
                 if chunk is None or len(chunk) == 0:
                     continue
 
-                # Store raw chunks to avoid window edge phase distortion
-                raw_chunks.append(chunk)
+                chunk_count += 1
+                session_raw_buffers.append(chunk.copy())
 
-                # Show real-time activity indicators using the raw audio energy
-                rms = float(np.sqrt(np.mean(chunk ** 2)))
-                if chunk_count % 15 == 0:
-                    activity_bar = "█" * min(int(rms * 200), 20)
-                    print(f"  [Live Mic] Recording Chunk #{chunk_count:<5} | Volume Energy (RMS): {rms:.5f} {activity_bar}")
+                # 1. Update our history window slice via an array shift
+                audio_history = np.roll(audio_history, -len(chunk))
+                audio_history[-len(chunk):] = chunk
+
+                # ══════════════════════════════════════════════════════════
+                # SILENCE INNER PLUGINS: Route standard prints to blackhole
+                # ══════════════════════════════════════════════════════════
+                sys.stdout = blackhole
+
+                try:
+                    # 2. Extract local vocal parameters
+                    _, segments = vad.extract_speech_audio(audio_history)
+
+                    # 3. Safe conditional verification context pass
+                    if segments and len(segments) > 0:
+                        filtered_context = noise_filter.filter(audio_history, speech_segments=segments)
+                    else:
+                        default_segment = (0, len(audio_history) / config.SAMPLE_RATE)
+                        filtered_context = noise_filter.filter(audio_history, speech_segments=[default_segment])
+
+                    # 4. Extract the processed newest chunk and run secondary isolation masks
+                    clean_chunk = filtered_context[-len(chunk):]
+                    isolated_chunk = isolator.isolate(clean_chunk)
                     
+                    # 5. Clip protection
+                    isolated_chunk = np.clip(isolated_chunk, -1.0, 1.0)
+                    session_cleaned_buffers.append(isolated_chunk)
+                    
+                    rms = float(np.sqrt(np.mean(isolated_chunk ** 2)))
+                finally:
+                    # ══════════════════════════════════════════════════════════
+                    # RESTORE TERMINAL WRITER: Bring back display output channel
+                    # ══════════════════════════════════════════════════════════
+                    sys.stdout = real_stdout
+
+                # Display elegant high-frequency visual feedback on a single line
+                if chunk_count % 2 == 0:
+                    activity_bar = "█" * min(int(rms * 250), 25)
+                    print(f"\r\033[K  [Live DSP] Block #{chunk_count:<4} | Cleaned RMS: {rms:.5f} {activity_bar:<25}", end="", flush=True)
+
     except KeyboardInterrupt:
-        print("\n\n[Mic] Interrupted by user. Closing capture thread stream...")
+        # Emergency safety restore if loop breaks abruptly during execution
+        sys.stdout = real_stdout
+        print("\n\n[Mic] Interrupted by user. Terminating hardware capture lines...")
 
-    print("[Mic] Stream closed. Running full-sequence DSP filtering...")
-    if raw_chunks:
-        # 1. Combine everything into a single continuous wave array
-        full_raw_audio = np.concatenate(raw_chunks)
-        
-        # 2. Extract speech segments using VAD so silent gaps don't distort metrics
-        print("   [DSP] Running Voice Activity Detection...")
-        vad = VoiceActivityDetector()
-        speech_audio, segments = vad.extract_speech_audio(full_raw_audio)
-        
-        # 3. Run the filters over the entire sequence at once
-        print("   [DSP] Filtering background stationary noise...")
-        filtered = noise_filter.filter(full_raw_audio, speech_segments=segments)
-        
-        print("   [DSP] Isolating speaker voice frequencies...")
-        isolated = isolator.isolate(filtered)
-        
-        # 4. Clip bounds protection
-        cleaned_audio = np.clip(isolated, -1.0, 1.0)
+    print("[Mic] Stream closed. Exporting clean session arrays...")
+    if session_raw_buffers:
+        full_raw_audio = np.concatenate(session_raw_buffers)
+        full_cleaned_audio = np.concatenate(session_cleaned_buffers)
 
-        # 5. Process and export
+        # FIX: Align array lengths perfectly to prevent shape broadcasting errors
+        min_len = min(len(full_raw_audio), len(full_cleaned_audio))
+        full_raw_audio = full_raw_audio[:min_len]
+        full_cleaned_audio = full_cleaned_audio[:min_len]
+
         result = postprocessor.process(
             original=full_raw_audio,
-            cleaned=cleaned_audio,
+            cleaned=full_cleaned_audio,
             output_filename="mic_recording_cleaned.wav",
         )
-        print(f"\n   ✓ Saved Processed Recording: {result['output_path']}\n")
+        print(f"\n   ✓ Session Finalized. SNR: {result['snr_db']:.1f} dB")
+        print(f"   Output path: {result['output_path']}\n")
     else:
-        print("\n  [Error] No valid audio buffers were recorded.")
+        print("\n  [Error] No valid audio blocks were passed through the active stream pipeline.")
 
 
 def main():
