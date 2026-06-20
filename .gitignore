@@ -1,5 +1,13 @@
+# Cache folders
 __pycache__/
 pipeline/__pycache__/
+
+# Local environments & clutter
+venv/
+.env
+.DS_Store
+
+# Project artifacts
 output/
 *.pyc
 *.wav
