@@ -5,6 +5,7 @@ Core noise suppression stage with real-time stream stability tracking.
 
 import numpy as np
 import noisereduce as nr
+import collections
 import config
 
 
@@ -22,12 +23,23 @@ class NoiseFilter:
         self.stationary          = stationary if stationary is not None \
                                    else config.NOISE_REDUCE_STATIONARY
         # Relax the default reduction slightly for streaming blocks to preserve vocal structure
-        self.prop_decrease       = prop_decrease or config.NOISE_PROP_DECREASE
-        self.n_std_thresh        = n_std_thresh or config.NOISE_N_STD_THRESH
-        self.freq_mask_smooth_hz = freq_mask_smooth_hz or config.NOISE_FREQ_MASK_SMOOTH_HZ
+        self.prop_decrease = (
+            prop_decrease if prop_decrease is not None
+            else config.NOISE_PROP_DECREASE
+        )
+        self.n_std_thresh = (
+            n_std_thresh if n_std_thresh is not None
+            else config.NOISE_N_STD_THRESH
+        )
+        self.freq_mask_smooth_hz = (
+            freq_mask_smooth_hz if freq_mask_smooth_hz is not None
+            else config.NOISE_FREQ_MASK_SMOOTH_HZ
+        )
         
         # State memory for tracking noise across block streams
         self.background_noise_profile = None
+        self._noise_clips = collections.deque()
+        self._max_noise_len = self.sample_rate * 2  # keep at most 2 s of silence
 
     def _get_noise_sample(self, audio, speech_segments):
         if not speech_segments:
@@ -50,6 +62,14 @@ class NoiseFilter:
 
         return silence_audio
 
+    def _store_noise(self, noise: np.ndarray):
+        """Keep recent silence clips as the noise profile, capped at 2 s."""
+        self._noise_clips.append(noise)
+        total = sum(len(c) for c in self._noise_clips)
+        while total > self._max_noise_len and len(self._noise_clips) > 1:
+            total -= len(self._noise_clips.popleft())
+        self.background_noise_profile = np.concatenate(self._noise_clips)
+
     def filter(self, audio: np.ndarray, speech_segments: list = None) -> np.ndarray:
         """
         Processes multi-second files or larger context windows.
@@ -59,17 +79,7 @@ class NoiseFilter:
         if speech_segments is not None:
             extracted_noise = self._get_noise_sample(audio, speech_segments)
             if extracted_noise is not None:
-                # Keep a rolling average of the background ambient footprint
-                if self.background_noise_profile is None:
-                    self.background_noise_profile = extracted_noise
-                else:
-                    # Blend 30% new noise profile to track moving environments smoothly
-                    min_len = min(len(self.background_noise_profile), len(extracted_noise))
-                    if min_len > 128:
-                        self.background_noise_profile = (
-                            (self.background_noise_profile[:min_len] * 0.7) + 
-                            (extracted_noise[:min_len] * 0.3)
-                        )
+                self._store_noise(extracted_noise)
 
         # 2. Execute reduction with a locked or fallback profile
         # Note: We omit n_fft to let the internal engine run its native radix-2 loop safely
