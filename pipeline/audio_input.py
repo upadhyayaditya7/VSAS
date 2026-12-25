@@ -55,7 +55,7 @@ class MicrophoneStream:
         self.target_sr = sample_rate or config.SAMPLE_RATE
         self.chunk_ms = chunk_ms or config.MIC_BUFFER_DURATION_MS
         
-        self.q = queue.Queue()
+        self.q = queue.Queue(maxsize=100)
         self._stream = None
         self.hardware_sr = self.target_sr
         
@@ -96,9 +96,25 @@ class MicrophoneStream:
             if len(mono_chunk) >= self._overlap_size:
                 self._overlap_buffer = mono_chunk[-self._overlap_size:].copy()
             
-            self.q.put(resampled_chunk.astype(np.float32))
+            out_chunk = resampled_chunk.astype(np.float32)
         else:
-            self.q.put(mono_chunk.copy())
+            out_chunk = mono_chunk.copy()
+
+        self._enqueue(out_chunk)
+
+    def _enqueue(self, chunk: np.ndarray):
+        """Add a block without blocking the audio thread. Drop the oldest block if full."""
+        try:
+            self.q.put_nowait(chunk)
+        except queue.Full:
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self.q.put_nowait(chunk)
+            except queue.Full:
+                pass
 
     def __enter__(self):
         self.start()
