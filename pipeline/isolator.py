@@ -22,7 +22,7 @@ from pipeline.preprocessor import compute_stft, compute_istft
 
 # Human voice frequency range
 VOICE_LOW_HZ  = 80    # Hz — lowest fundamental
-VOICE_HIGH_HZ = 3400  # Hz — upper formant / intelligibility limit
+VOICE_HIGH_HZ = 7600  # Hz — keep consonant energy (close to 8 kHz Nyquist)
 
 
 class SpeakerIsolator:
