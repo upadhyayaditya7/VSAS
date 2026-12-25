@@ -25,16 +25,32 @@ import config
 
 def compute_snr(original: np.ndarray, cleaned: np.ndarray) -> float:
     """
-    Estimate SNR improvement by comparing the original and cleaned signals.
+    Estimate SNR by comparing the original and cleaned signals.
     SNR = 10 * log10 (signal_power / noise_power)
-    where noise ≈ original - cleaned.
+    where noise ≈ original - cleaned after gain alignment.
 
     Returns SNR in dB.
     """
-    signal_power = np.mean(cleaned ** 2)
-    noise = original - cleaned[:len(original)]
-    noise_power = np.mean(noise ** 2)
+    n = min(len(original), len(cleaned))
+    if n == 0:
+        return float("inf")
 
+    orig = original[:n].astype(np.float64)
+    cln = cleaned[:n].astype(np.float64)
+
+    # Match the cleaned gain to the original so the difference reflects
+    # filtering, not normalization or loudness changes.
+    denom = np.dot(cln, cln)
+    if denom < 1e-12:
+        return float("inf")
+    gain = np.dot(orig, cln) / denom
+    cln = cln * gain
+
+    signal_power = np.mean(cln ** 2)
+    noise_power = np.mean((orig - cln) ** 2)
+
+    if signal_power < 1e-12:
+        return float("inf")
     if noise_power < 1e-10:
         return float("inf")
 
