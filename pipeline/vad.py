@@ -53,7 +53,10 @@ class VoiceActivityDetector:
     ):
         self.sample_rate = sample_rate or config.SAMPLE_RATE
         self.frame_duration_ms = frame_duration_ms or config.FRAME_DURATION_MS
-        self.aggressiveness = aggressiveness or config.VAD_AGGRESSIVENESS
+        self.aggressiveness = (
+            aggressiveness if aggressiveness is not None
+            else config.VAD_AGGRESSIVENESS
+        )
         self.padding_ms = config.VAD_PADDING_DURATION_MS
 
         assert self.frame_duration_ms in self.VALID_FRAME_MS, (
