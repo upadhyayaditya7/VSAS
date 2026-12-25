@@ -148,19 +148,25 @@ class Postprocessor:
 
         Returns:
             dict with keys:
-              'audio'      : final processed audio array
+              'audio'      : final processed audio array (original if SNR check fails)
               'snr_db'     : measured SNR in dB
               'snr_ok'     : bool — meets threshold
               'output_path': path to saved file
         """
-        # 1. SNR check
+        # 1. SNR check and threshold enforcement
         snr_db = compute_snr(original, cleaned)
         snr_ok = snr_db >= self.snr_threshold or snr_db == float("inf")
         print(f"[Post] SNR: {snr_db:.1f} dB  "
               f"({'✓ OK' if snr_ok else '✗ Below threshold'})")
 
+        if snr_ok:
+            selected = cleaned
+        else:
+            print("[Post] Cleaned audio failed SNR threshold. Using original audio.")
+            selected = original
+
         # 2. Trim silence
-        audio = trim_silence(cleaned)
+        audio = trim_silence(selected)
 
         # 3. Normalize
         if self.do_normalize:
