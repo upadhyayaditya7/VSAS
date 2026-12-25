@@ -19,7 +19,7 @@ from pipeline.vad           import VoiceActivityDetector
 from pipeline.noise_filter  import NoiseFilter
 from pipeline.isolator      import SpeakerIsolator
 from pipeline.stt           import SpeechToText
-from pipeline.postprocessor import Postprocessor
+from pipeline.postprocessor import Postprocessor, save_audio
 
 def run_file_mode(input_path: str):
     print(f"\n[File Mode] Processing: {input_path}")
@@ -52,6 +52,7 @@ def run_mic_mode():
     mic_stream = MicrophoneStream(sample_rate=config.SAMPLE_RATE)
     buffer = np.array([], dtype=np.float32)
     min_buffer_size = 4096 
+    captured = []
     
     # State tracker to prevent console spam
     last_status = None
@@ -63,9 +64,13 @@ def run_mic_mode():
                 buffer = np.concatenate([buffer, chunk])
                 
                 if len(buffer) >= min_buffer_size:
-                    # Check for speech
-                    vad_result = vad.extract_speech_audio(buffer)
-                    is_speech = len(vad_result) > 0 if isinstance(vad_result, (list, np.ndarray)) else bool(vad_result)
+                    # Process one fixed block and keep the leftover samples.
+                    block = buffer[:min_buffer_size]
+                    buffer = buffer[min_buffer_size:]
+                    
+                    # Check for speech: get_speech_segments returns (start, end) pairs.
+                    segments = vad.get_speech_segments(block)
+                    is_speech = len(segments) > 0
 
                     # Determine current status
                     current_status = "SPEECH DETECTED" if is_speech else "Listening..."
@@ -76,14 +81,15 @@ def run_mic_mode():
                         last_status = current_status
 
                     if is_speech:
-                        # Apply noise reduction and handle the filtered audio
-                        filtered = noise_filter.filter(buffer)
-                    
-                    # Reset buffer after processing
-                    buffer = np.array([], dtype=np.float32)
+                        # Apply noise reduction and keep the filtered block
+                        captured.append(noise_filter.filter(block, speech_segments=segments))
                     
     except KeyboardInterrupt:
         print("\n[Mic Mode] Stream closed by user.")
+    finally:
+        if captured:
+            save_path = save_audio(np.concatenate(captured), "mic_capture.wav")
+            print(f"[Mic Mode] Captured speech saved to: {save_path}")
 
 def main():
     parser = argparse.ArgumentParser()
