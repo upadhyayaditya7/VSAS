@@ -4,8 +4,6 @@
 
 # Audio
 SAMPLE_RATE = 16000          # Hz — 16 kHz is standard for speech
-CHANNELS = 1                 # Mono
-BIT_DEPTH = 16               # bits per sample
 
 # Framing (pre-processing)
 FRAME_DURATION_MS = 30       # ms per frame (10, 20, or 30 supported by VAD)
@@ -19,12 +17,11 @@ VAD_PADDING_DURATION_MS = 100 # CRITICAL FIX: Dropped from 300 to 100 to stop se
 
 # Noise Filtering
 NOISE_REDUCE_STATIONARY = True   # True = stationary noise, False = non-stationary
-NOISE_PROP_DECREASE = 0.50      # OPTIMIZATION: Lowered from 0.85 to 0.60 to prevent vocal distortion on harsh files
+NOISE_PROP_DECREASE = 0.50      # Noise reduction amount (0.0 = none, 1.0 = full)
 NOISE_N_STD_THRESH = 1       # Threshold multiplier for noise floor
 NOISE_FREQ_MASK_SMOOTH_HZ = 500  # Frequency smoothing for the mask
 
-# Speaker Isolation
-SPEAKER_ISOLATION_ENABLED = True
+# Speech segments
 MIN_SPEECH_DURATION_MS = 250     # Ignore speech segments shorter than this
 
 # Post-processing
@@ -39,8 +36,3 @@ MIC_BUFFER_DURATION_MS = 40  # Processing chunk size
 
 # Output
 OUTPUT_DIR = "output"
-OUTPUT_FORMAT = "wav"        # wav or flac
-
-# Visualizer
-SHOW_PLOTS = True
-SAVE_PLOTS = True
