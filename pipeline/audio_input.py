@@ -64,43 +64,38 @@ class MicrophoneStream:
         self._overlap_buffer = np.zeros(self._overlap_size, dtype=np.float32)
 
     def _callback(self, indata, frames, time, status):
-        """Asynchronous high-frequency audio hardware buffer intercept hook."""
+        """Audio thread callback: copy the input block and queue it."""
         if status:
             # Drop hardware alerts quietly to protect clean terminal interfaces during live execution
-            pass 
-        
-        # Phase-Safe Channel Selection: Extract left channel directly.
-        # Avoids destructive interference/cancellation from hardware-level phase inversions.
-        mono_chunk = indata[:, 0]
-            
-        # Mathematically precise polyphase resampling
-        if self.hardware_sr != self.target_sr:
-            # Calculate rational fraction up/down sampling factors
-            gcd = np.gcd(self.target_sr, self.hardware_sr)
-            up = self.target_sr // gcd
-            down = self.hardware_sr // gcd
-            
-            # Prepend the historical overlap buffer to eliminate transient filter edge artifacts
-            extended_chunk = np.concatenate([self._overlap_buffer, mono_chunk])
-            
-            # Execute version-safe standard polyphase resampling pass
-            resampled_extended = signal.resample_poly(extended_chunk, up, down, window=('kaiser', 5.0))
-            
-            # Calculate exactly how many samples the historical overlap generated in target sample space
-            overlap_target_len = int(self._overlap_size * up / down)
-            
-            # Extract exclusively the pristine, freshly resampled chunk data
-            resampled_chunk = resampled_extended[overlap_target_len:]
-            
-            # Rotate our manual history ring window state
-            if len(mono_chunk) >= self._overlap_size:
-                self._overlap_buffer = mono_chunk[-self._overlap_size:].copy()
-            
-            out_chunk = resampled_chunk.astype(np.float32)
-        else:
-            out_chunk = mono_chunk.copy()
+            pass
 
-        self._enqueue(out_chunk)
+        # Copy the left channel: indata is reused by the audio library after this returns.
+        mono_chunk = indata[:, 0].copy()
+        self._enqueue(mono_chunk)
+
+    def _resample_chunk(self, mono_chunk: np.ndarray) -> np.ndarray:
+        """Resample a raw hardware-rate chunk to the target sample rate."""
+        if self.hardware_sr == self.target_sr:
+            return mono_chunk
+
+        gcd = np.gcd(self.target_sr, self.hardware_sr)
+        up = self.target_sr // gcd
+        down = self.hardware_sr // gcd
+
+        # Prepend the historical overlap buffer to avoid filter edge artifacts.
+        extended_chunk = np.concatenate([self._overlap_buffer, mono_chunk])
+        resampled_extended = signal.resample_poly(
+            extended_chunk, up, down, window=('kaiser', 5.0)
+        )
+
+        # Drop the samples that came from the overlap history.
+        overlap_target_len = int(self._overlap_size * up / down)
+        resampled_chunk = resampled_extended[overlap_target_len:]
+
+        if len(mono_chunk) >= self._overlap_size:
+            self._overlap_buffer = mono_chunk[-self._overlap_size:].copy()
+
+        return resampled_chunk.astype(np.float32)
 
     def _enqueue(self, chunk: np.ndarray):
         """Add a block without blocking the audio thread. Drop the oldest block if full."""
@@ -175,9 +170,9 @@ class MicrophoneStream:
         while self._stream is not None and self._stream.active:
             try:
                 chunk = self.q.get(timeout=0.1)
-                yield chunk
             except queue.Empty:
                 print("[Hardware Alert] Audio queue is empty. Awaiting hardware buffer signals...", end="\r")
                 continue
+            yield self._resample_chunk(chunk)
         
         print("\n[Debug] Stream active check failed or stream was shut down.")
