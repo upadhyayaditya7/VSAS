@@ -63,11 +63,19 @@ class MicrophoneStream:
         self._overlap_size = 512
         self._overlap_buffer = np.zeros(self._overlap_size, dtype=np.float32)
 
+        # Hardware status message for the stream loop to print.
+        self._pending_status = None
+        self._last_callback_status = None
+
     def _callback(self, indata, frames, time, status):
         """Audio thread callback: copy the input block and queue it."""
         if status:
-            # Drop hardware alerts quietly to protect clean terminal interfaces during live execution
-            pass
+            status_text = str(status)
+            if status_text != self._last_callback_status:
+                self._pending_status = status_text
+            self._last_callback_status = status_text
+        else:
+            self._last_callback_status = None
 
         # Copy the left channel: indata is reused by the audio library after this returns.
         mono_chunk = indata[:, 0].copy()
@@ -168,6 +176,11 @@ class MicrophoneStream:
         print("   [Debug] Entering mic.stream() generator loop...")
         
         while self._stream is not None and self._stream.active:
+            status_text = self._pending_status
+            if status_text is not None:
+                self._pending_status = None
+                print(f"\n[Mic Status] {status_text}")
+
             try:
                 chunk = self.q.get(timeout=0.1)
             except queue.Empty:
