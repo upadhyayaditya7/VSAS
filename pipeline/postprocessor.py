@@ -143,7 +143,7 @@ class Postprocessor:
         """
         Args:
             original         : raw input audio (pre-filtering)
-            cleaned          : noise-filtered and isolated audio
+            cleaned          : noise-filtered and enhanced audio
             output_filename  : filename for the saved output
 
         Returns:

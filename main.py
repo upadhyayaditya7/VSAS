@@ -17,7 +17,7 @@ from pipeline.audio_input   import load_audio_file, MicrophoneStream
 from pipeline.preprocessor  import Preprocessor
 from pipeline.vad           import VoiceActivityDetector
 from pipeline.noise_filter  import NoiseFilter
-from pipeline.isolator      import SpeakerIsolator
+from pipeline.voice_enhancer import VoiceEnhancer
 from pipeline.stt           import SpeechToText
 from pipeline.postprocessor import Postprocessor, save_audio
 
@@ -34,10 +34,10 @@ def run_file_mode(input_path: str):
     noise_filter = NoiseFilter()
     filtered = noise_filter.filter(audio, speech_segments=segments) if segments else noise_filter.filter(audio)
 
-    isolated = SpeakerIsolator().isolate(filtered)
+    enhanced = VoiceEnhancer().enhance(filtered)
     result = Postprocessor().process(
         original=original,
-        cleaned=isolated,
+        cleaned=enhanced,
         output_filename=f"{input_stem}_cleaned.wav",
     )
 

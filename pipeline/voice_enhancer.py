@@ -1,16 +1,17 @@
 """
-pipeline/isolator.py
-Speaker voice isolation stage.
+pipeline/voice_enhancer.py
+Voice enhancement stage.
 
-After noise suppression, this stage ensures only the target speaker's
-voice remains by combining:
+After noise suppression, this stage reduces remaining non-speech energy
+by combining:
   1. Spectral gating — zero out frequency bins below an energy threshold
   2. Band-pass filtering — keep only the human voice frequency range
   3. Soft mask application — smooth energy-based mask over the STFT
 
-This is a single-speaker isolation approach.
+Note: this is NOT speaker separation. It cannot tell two speakers apart.
+It only suppresses energy outside the voice band and below the noise floor.
 For multi-speaker separation, a source-separation model
-(e.g. Conv-TasNet, SepFormer) would slot in here as a future upgrade.
+(e.g. Conv-TasNet, SepFormer) would be a separate future stage.
 """
 
 import numpy as np
@@ -25,9 +26,9 @@ VOICE_LOW_HZ  = 80    # Hz — lowest fundamental
 VOICE_HIGH_HZ = 7600  # Hz — keep consonant energy (close to 8 kHz Nyquist)
 
 
-class SpeakerIsolator:
+class VoiceEnhancer:
     """
-    Isolates the dominant speaker's voice using spectral masking
+    Enhances a single-speaker voice signal using spectral masking
     and band-pass filtering.
     """
 
@@ -75,17 +76,17 @@ class SpeakerIsolator:
         mask = 1.0 / (1.0 + np.exp(-sensitivity * (snr - 1.0)))
         return mask.astype(np.float32)
 
-    # ─── Main isolation pipeline ────────────────────────────────────────
+    # ─── Main enhancement pipeline ──────────────────────────────────────
 
-    def isolate(self, audio: np.ndarray) -> np.ndarray:
+    def enhance(self, audio: np.ndarray) -> np.ndarray:
         """
-        Apply speaker isolation to a denoised audio buffer.
+        Apply voice enhancement to a denoised audio buffer.
 
         Args:
             audio : float32 denoised audio, shape (num_samples,)
 
         Returns:
-            isolated : float32 audio with non-speech energy suppressed
+            enhanced : float32 audio with non-speech energy suppressed
         """
         original_len = len(audio)
 
@@ -109,14 +110,14 @@ class SpeakerIsolator:
         # 6. Band-pass to keep only voice frequencies
         audio_bandpass = self._apply_bandpass(audio_masked)
 
-        print(f"[Isolator] Spectral mask applied. "
+        print(f"[VoiceEnhancer] Spectral mask applied. "
               f"Mean mask value: {mask.mean():.3f}")
 
         return audio_bandpass
 
-    def isolate_chunk(self, chunk: np.ndarray) -> np.ndarray:
+    def enhance_chunk(self, chunk: np.ndarray) -> np.ndarray:
         """
-        Real-time isolation for a single audio chunk.
+        Real-time enhancement for a single audio chunk.
         Lighter version: band-pass only (no full STFT for short chunks).
         """
         return self._apply_bandpass(chunk)
