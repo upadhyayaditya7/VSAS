@@ -23,6 +23,7 @@ from pipeline.postprocessor import Postprocessor, save_audio
 
 def run_file_mode(input_path: str):
     print(f"\n[File Mode] Processing: {input_path}")
+    input_stem = Path(input_path).stem
     audio, sr = load_audio_file(input_path, target_sr=config.SAMPLE_RATE)
     original = audio.copy()
     audio = Preprocessor().process(audio)["audio_clean"]
@@ -34,11 +35,17 @@ def run_file_mode(input_path: str):
     filtered = noise_filter.filter(audio, speech_segments=segments) if segments else noise_filter.filter(audio)
 
     isolated = SpeakerIsolator().isolate(filtered)
-    result = Postprocessor().process(original=original, cleaned=isolated, output_filename="cleaned.wav")
+    result = Postprocessor().process(
+        original=original,
+        cleaned=isolated,
+        output_filename=f"{input_stem}_cleaned.wav",
+    )
 
     stt = SpeechToText(model_size="small")
     transcript_data = stt.transcribe(result["output_path"])
-    save_path = stt.save_transcript(transcript_data, filename="test_sample_transcript.txt")
+    save_path = stt.save_transcript(
+        transcript_data, filename=f"{input_stem}_transcript.txt"
+    )
     
     print(f"\nTranscript: {transcript_data['text']}")
     print(f"Transcript saved to: {save_path}")
